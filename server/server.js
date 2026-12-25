@@ -1,50 +1,49 @@
-const path = require("path");
+const path = require('path');
 const http = require('http');
-var moment = require('moment');
 const express = require('express');
 const socketIO = require('socket.io');
-const {generateMessage,generateLocationMessage} = require('./utils/message');
-const publicPath = path.join(__dirname, '../public'); // init public path
-console.log(publicPath);
-// init express
-var app = express();
+const {generateMessage, generateLocationMessage} = require('./utils/message');
 
-var server = http.createServer(app);
-var io = socketIO(server);
-app.use(express.static(publicPath));
-const port = process.env.PORT || 3000;
+const app = express();
+const server = http.createServer(app);
+const io = socketIO(server);
+const people = new Set();
+let nextGuest = 1;
+
+app.use(express.static(path.join(__dirname, '../public')));
 
 io.on('connection', (socket) => {
-  console.log(`someone listend to slave`);
+  const name = `Guest ${nextGuest++}`;
+  people.add(name);
+  socket.emit('identity', name);
+  io.emit('presence', Array.from(people));
 
-  socket.emit('newMessage', {
-    from:'Admin',
-    text:'Welcome to Chat App ',
-    createdAt: moment().valueOf()
-  });
-  socket.broadcast.emit('newMessage', {
-    from:'Admin',
-    text:'New user joined',
-    createdAt: moment().valueOf()
-  });
-
-
-  socket.on('createMessage', (message, callback) => {
-    io.emit('newMessage', {
-      from:message.from,
-      text:message.text,
-      createdAt: moment().valueOf()
-    });
-    callback();
+  socket.on('createMessage', (message, acknowledge) => {
+    const text = message && message.text;
+    const valid = typeof text === 'string' && text.length <= 2000 && text.trim().length > 0;
+    if (valid) {
+      io.emit('newMessage', generateMessage(name, text.trim()));
+    }
+    if (typeof acknowledge === 'function') acknowledge(valid);
   });
 
+  socket.on('createLocationMessage', (coords, acknowledge) => {
+    const valid = Boolean(coords && Number.isFinite(coords.latitude) && Math.abs(coords.latitude) <= 90 &&
+      Number.isFinite(coords.longitude) && Math.abs(coords.longitude) <= 180);
+    if (valid) {
+      io.emit('newLocationMessage', generateLocationMessage(name, coords.latitude, coords.longitude));
+    }
+    if (typeof acknowledge === 'function') acknowledge(valid);
+  });
 
-socket.on('createLocationMessage', (coords) => {
-  io.emit('newLocationMessage', generateLocationMessage('admin',coords.latitude,coords.longitude));
+  socket.on('disconnect', () => {
+    people.delete(name);
+    io.emit('presence', Array.from(people));
+  });
 });
 
-});
+if (require.main === module) {
+  server.listen(process.env.PORT || 3000);
+}
 
-server.listen(port, () => {
-  console.log(`serving at ${port}`);
-});
+module.exports = {server, io};
